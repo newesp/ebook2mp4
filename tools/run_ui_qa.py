@@ -51,7 +51,7 @@ def source_digest():
     digest = hashlib.sha256()
     files = [*ROOT.glob('ebook2mp4/**/*.py'), *ROOT.glob('ebook2mp4/**/*.json'),
              *ROOT.glob('tests/*.py'), Path(__file__), ROOT / 'tools/check_ui_scroll_contract.py',
-             ROOT / 'check-list.md', ROOT / 'docs/ui-components.md', ROOT / 'docs/ui-scroll-qa.md']
+             ROOT / 'docs/check-list.md', ROOT / 'docs/ui-components.md', ROOT / 'docs/ui-scroll-qa.md']
     for path in sorted(files):
         digest.update(path.relative_to(ROOT).as_posix().encode() + b'\0')
         digest.update(hashlib.sha256(path.read_bytes()).digest())
@@ -115,7 +115,7 @@ def write_report(evidence, results, digest):
         docs = Path(os.path.relpath(ROOT / 'docs', evidence)).as_posix()
     except ValueError:  # Evidence and source can be on different Windows drives.
         docs = (ROOT / 'docs').as_uri()
-    for line in (ROOT / 'check-list.md').read_text(encoding='utf-8').splitlines():
+    for line in (ROOT / 'docs/check-list.md').read_text(encoding='utf-8').splitlines():
         if line.startswith('## '):
             lines.extend(['', line, ''])
         if line.startswith('- [ ] '):
@@ -124,7 +124,7 @@ def write_report(evidence, results, digest):
             hits = [str(number) for number, item in enumerate(results, 1) if key in item['checks']]
             detail = f"（部分量測見案例 {'、'.join(hits)}）" if hits else ''
             wording = line[6:label.start()] if label else line[6:]
-            lines.append(f"- **未測**{detail}　{wording.replace('(docs/', f'({docs}/')}")
+            lines.append(f"- **未測**{detail}　{re.sub(r'\((?:docs/)?(ui-[^)]+)\)', rf'({docs}/\1)', wording)}")
     (evidence / 'check-list.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     write_json(evidence / 'results.json', dict(source_sha256=digest, cases=results,
                                                 full_ui_acceptance='未完成', packaged_exe='未測'))

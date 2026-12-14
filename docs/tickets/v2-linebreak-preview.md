@@ -7,7 +7,7 @@
 
 狀態：使用者於本 session 回覆「開始實作」，已核准下列設計。本頁共用模組接入、功能回歸、原生布局與正式 EXE 驗收完成。最終交付見 [本頁證據](../verification/v2-linebreak-preview/README.md)。
 
-依據：[內頁交接](v2-inner-pages-handoff.md)、[AGENTS.md](../../AGENTS.md)、[frontend-visual-qa](C:/Users/Administrator/.codex/skills/frontend-visual-qa/SKILL.md)、[元件規範](../ui-components.md)、[共用 UI／保存契約](../pdf-txt-audiobook-video-spec.md)、[第六版交接](unified-manuscript-v6-handoff.md)、[換行預覽既有契約](manuscript-cleanup-footer.md)。
+依據：[內頁交接](v2-inner-pages-handoff.md)、[AGENTS.md](../../AGENTS.md)、`frontend-visual-qa` skill、[元件規範](../ui-components.md)、[共用 UI／保存契約](../pdf-txt-audiobook-video-spec.md)、[第六版交接](unified-manuscript-v6-handoff.md)、[換行預覽既有契約](manuscript-cleanup-footer.md)。
 
 ## 現況與根因
 

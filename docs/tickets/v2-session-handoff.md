@@ -13,7 +13,7 @@
 ## 必讀順序
 
 1. [AGENTS.md](../../AGENTS.md)。
-2. [frontend-visual-qa](C:/Users/Administrator/.codex/skills/frontend-visual-qa/SKILL.md)、[元件規範](../ui-components.md)、[捲動門檻](../ui-scroll-qa.md)、根[check-list.md](../../check-list.md)。
+2. `frontend-visual-qa` skill、[元件規範](../ui-components.md)、[捲動門檻](../ui-scroll-qa.md)、[check-list.md](../check-list.md)。
 3. [新全頁外框spec](../v2-unified-shell-spec.md)，再讀[執行ticket及全頁矩陣](v2-unified-shell.md)。
 4. [結案盤點與遠端同步狀態](2026-11-13-tracking-audit.md)。
 5. [主產品spec](../pdf-txt-audiobook-video-spec.md)相關保存／任務／成品與雙版本契約、[v1封存](v1-baseline.md)。

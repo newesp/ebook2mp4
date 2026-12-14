@@ -6,7 +6,7 @@
 ## 先讀與設計依據
 
 1. [AGENTS.md](../../AGENTS.md) 與 [元件規範](../ui-components.md)。
-2. `C:/Users/Administrator/.codex/skills/frontend-visual-qa/SKILL.md`。
+2. `frontend-visual-qa` skill。
 3. 最新 [HTML mock v2](../mock-ui/unified-video-v2/index.html)、[操作說明](../mock-ui/unified-video-v2/README.md)。同資料夾的 `style.css`、`app.js` 為 mock 配套，交接時保留整個資料夾。
 
 此文件整合本 session 的需求，供新 session 使用。收到原生實作指示後依此執行；本次交接文件本身不修改正式 APP。

@@ -15,7 +15,7 @@
 
 - 新 session 從 [v2 交接入口](v2-session-handoff.md) 開始，先核對 v1 封存與設計確認狀態。
 - [AGENTS.md](../../AGENTS.md)。
-- [frontend-visual-qa](C:/Users/Administrator/.codex/skills/frontend-visual-qa/SKILL.md)。
+- `frontend-visual-qa` skill。
 - [元件規範](../ui-components.md)。
 - 各頁目前的有效設計與交付：[文稿第六版](unified-manuscript-v6-handoff.md)、[音訊製做](audio-production-ui.md)、[影片工作區](unified-video-workspace.md)。執行前核對各票最新交付狀態及實際程式，舊 mock 不自動成為新框架的核准設計。
 

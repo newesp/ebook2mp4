@@ -70,7 +70,7 @@ GitHub：[Spec #12](https://github.com/newesp/ebook2mp4/issues/12)／[Ticket #13
 
 ## 驗收與交付
 
-設計、修改、驗收 UI 前讀 [AGENTS.md](../AGENTS.md)、[frontend-visual-qa](C:/Users/Administrator/.codex/skills/frontend-visual-qa/SKILL.md)、[元件規範](ui-components.md)、[捲動門檻](ui-scroll-qa.md)。每批讀根 [check-list.md](../check-list.md)，在本批證據目錄逐項填寫通過／不通過／未測／不適用及理由、量測和畫面。所有適用項通過才能宣告 UI 驗收完成。
+設計、修改、驗收 UI 前讀 [AGENTS.md](../AGENTS.md)、`frontend-visual-qa` skill、[元件規範](ui-components.md)、[捲動門檻](ui-scroll-qa.md)。每批讀 [check-list.md](check-list.md)，在本批證據目錄逐項填寫通過／不通過／未測／不適用及理由、量測和畫面。所有適用項通過才能宣告 UI 驗收完成。
 
 - 最大化、1360×820、1280×720、900×640及適用18pt／列表收合狀態：記錄實際 client、DPI、字級、共用區外框與內容起點。使用同一資料與狀態跨頁比較，重走正常外層 Configure／延遲布局後量測，攔住隱藏頁回呼覆寫。
 - 文稿 → 音訊 → 內頁 → 合併 → 接點 → 影片 → 成品 → 返回：確認共用元件實例及父容器不變，共用區基準線符合核准設計；沒有重複入口或殘留動作。

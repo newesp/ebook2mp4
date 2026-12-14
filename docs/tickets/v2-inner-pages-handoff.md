@@ -25,7 +25,7 @@ v1 固定保存於 `archives/v1`，保持唯讀。v2 在目前專案根目錄開
 
 ## 必讀順序與核對
 
-1. 完整讀取 `AGENTS.md`、`C:/Users/Administrator/.codex/skills/frontend-visual-qa/SKILL.md`、`docs/ui-components.md`。
+1. 完整讀取 `AGENTS.md`、`frontend-visual-qa` skill、`docs/ui-components.md`。
 2. 讀取 `docs/tickets/v2-session-handoff.md`、`docs/implementation-status.md` 最新段落、本文件。以本文件的完成範圍澄清為準。
 3. 讀取 `docs/v2-ui-module-plan.md`、`docs/v2-page-layouts.md`、`docs/tickets/ui-modularization.md`，以及 spec 的雙版本、共用 UI、保存及任務契約。
 4. 讀取 `docs/verification/v1-baseline/README.md`、`docs/verification/v2-manuscript/README.md`、兩處 manifest／release／cleanup 證據。核對磁碟後續是否已有新增交付，不重做封存。

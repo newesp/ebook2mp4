@@ -9,10 +9,10 @@
 
 ## 全專案共用 UI 規範
 
-每次 UI 驗收必須讀取並逐項完成根目錄 [check-list.md](check-list.md)，在本次證據目錄保存結果及量測／畫面依據。所有適用項目通過後才能標記 UI 驗收完成；此要求同樣適用新 session 與子 agent。
+每次 UI 驗收必須讀取並逐項完成 [check-list.md](docs/check-list.md)，在本次證據目錄保存結果及量測／畫面依據。所有適用項目通過後才能標記 UI 驗收完成；此要求同樣適用新 session 與子 agent。
 驗收試聽區或檢查接點時，先執行 `python -B tools/run_ui_qa.py --evidence <本次新證據目錄>`。用 `--page voice` 或 `--page join` 指定受影響頁面。所需測試套件見 [開發依賴](packaging/requirements-dev.txt)。依報告補齊清單的未測情境、畫面判讀與正式 EXE 操作。
 
-設計、修改或驗收任何 UI（含靜態 mock 與繪圖程式）前，先讀 [frontend-visual-qa](C:/Users/Administrator/.codex/skills/frontend-visual-qa/SKILL.md)、[元件規範](docs/ui-components.md) 與 [捲動交付門檻](docs/ui-scroll-qa.md)。交接給子 agent 時一併提供這些入口及適用驗收項目。交付前完成該門檻；只有規則文字、圖片數量或檔案／連結檢查，不算 UI 合規證據。
+設計、修改或驗收任何 UI（含靜態 mock 與繪圖程式）前，先讀 `frontend-visual-qa` skill、[元件規範](docs/ui-components.md) 與 [捲動交付門檻](docs/ui-scroll-qa.md)。交接給子 agent 時一併提供這些入口及適用驗收項目。交付前完成該門檻；只有規則文字、圖片數量或檔案／連結檢查，不算 UI 合規證據。
 
 以下規範適用於本專案所有介面。設計、修改及驗收 UI 時均須遵守；使用者針對特定需求提出的新指示優先。
 
