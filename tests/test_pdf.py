@@ -23,6 +23,33 @@ def pdf_bytes(pages=20):
 
 
 class PdfJourney(unittest.TestCase):
+    def test_snapshot_survives_source_change_and_reuses_document(self):
+        import os
+        preview = self.flow.inspect_pdf(self.pdf)
+        original = self.pdf.read_bytes()
+        self.pdf.unlink()
+        job = self.flow.start_pdf_extraction(preview, 1, 2)
+        job.wait()
+        batch = self.flow.finish_pdf_extraction(job)
+        path = self.flow._path(self.flow._batch(batch)['source']['path'])
+        self.assertEqual(path.read_bytes(), original)
+        retained = self.flow.pdf_source_preview(batch)
+        with patch('ebook2mp4.pdf.open_document', side_effect=AssertionError('duplicate open')):
+            self.assertEqual(self.flow.pdf_page_image(batch, 2), self.flow.preview_pdf_page(preview, 2))
+        stamp = path.stat()
+        path.write_bytes(original.replace(b'%PDF-', b'%BAD-', 1))
+        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        with self.assertRaises(ProjectError):
+            self.flow.pdf_source_preview(batch)
+        self.assertEqual(self.flow.preview_pdf_page(retained, 1), self.flow.preview_pdf_page(preview, 1))
+        import weakref
+        handle = weakref.ref(retained)
+        stream = retained._stream
+        self.flow.release_pdf_preview()
+        del retained
+        self.assertIsNone(handle())
+        self.assertTrue(stream.closed)
+
     def setUp(self):
         base = Path('.scratch/test-runs')
         base.mkdir(parents=True, exist_ok=True)

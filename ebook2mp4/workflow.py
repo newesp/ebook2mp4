@@ -16,7 +16,7 @@ import shutil
 import tempfile
 import unicodedata
 import uuid
-from typing import TYPE_CHECKING
+from typing import BinaryIO, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .pdf import PdfPreview, PdfExtraction
@@ -35,6 +35,19 @@ class ProjectError(Exception):
 
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def file_digest(path: Path, destination: BinaryIO | None = None) -> tuple[str, int]:
+    """Hash the bytes read, optionally writing those same bytes to a destination."""
+    hasher = hashlib.sha256()
+    size = 0
+    with path.open('rb') as stream:
+        while data := stream.read(1024 * 1024):
+            hasher.update(data)
+            size += len(data)
+            if destination is not None:
+                destination.write(data)
+    return hasher.hexdigest(), size
 
 
 def now() -> str:
@@ -95,6 +108,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
         self.root = root
         self._manifest = manifest
         self._committed = committed
+        self._pdf_preview_cache = None
         self._pdf_job: PdfExtraction | None = None
         self._gemini_job: ReviewJob | None = None
         self._voice_job: VoiceJob | None = None
@@ -114,13 +128,16 @@ class ProjectWorkflow(ManuscriptWorkflow):
             raise ProjectError(f'磁碟空間不足，至少需要 {required + 65536:,} 位元組。請釋放空間後重試。')
 
     @staticmethod
-    def _atomic(path: Path, data: bytes):
+    def _atomic(path: Path, data: bytes | PdfPreview):
         path.parent.mkdir(parents=True, exist_ok=True)
         temp = None
         try:
             with tempfile.NamedTemporaryFile(dir=path.parent, prefix='.writing-', delete=False) as f:
                 temp = Path(f.name)
-                f.write(data)
+                if isinstance(data, bytes):
+                    f.write(data)
+                else:
+                    data.copy_to(f)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(temp, path)
@@ -162,6 +179,28 @@ class ProjectWorkflow(ManuscriptWorkflow):
             raise ProjectError(f'專案檔案內容已變更：{ref["path"]}。請還原備份，避免覆寫原有校對資料。')
         return data
 
+    def _verify_narration_media(self, product: dict, folder: Path | None = None):
+        try:
+            for kind in ('mp3', 'srt'):
+                ref = product[kind]
+                path = self._path(ref['path'])
+                if folder is None:
+                    try:
+                        sha256, size = file_digest(path)
+                    except OSError:
+                        raise ProjectError(f'無法讀取專案檔案：{ref["path"]}。請還原檔案並重新開啟。') from None
+                else:
+                    with (folder / ('narration.' + kind)).open('wb') as output:
+                        sha256, size = file_digest(path, output)
+                        output.flush()
+                        os.fsync(output.fileno())
+                if sha256 != ref['sha256']:
+                    raise ProjectError(f'專案檔案內容已變更：{ref["path"]}。請還原備份，避免覆寫原有校對資料。')
+                if not size:
+                    raise ValueError()
+        except (KeyError, TypeError, ValueError):
+            raise ProjectError('批次音訊／字幕記錄損壞，請還原備份或重新合成。') from None
+
     @classmethod
     def open(cls, folder: str | Path) -> ProjectWorkflow:
         root = Path(folder).resolve()
@@ -186,12 +225,13 @@ class ProjectWorkflow(ManuscriptWorkflow):
                 seen.add(batch['id'])
                 if type(batch['revision']) is not int or batch['revision'] < 1:
                     raise ValueError()
-                source = flow._read(batch['source'])
-                if len(source) != batch['source']['size']:
-                    raise ValueError()
                 if batch['kind'] == 'txt':
+                    source = flow._read(batch['source'])
+                    if len(source) != batch['source']['size']:
+                        raise ValueError()
                     decode_txt(source, batch['source']['encoding'])
                 else:
+                    flow._verify_pdf_source(batch['source'])
                     flow.pdf_pages(batch['id'])
                 flow._read(batch['draft']).decode('utf-8')
                 flow.workspace_state(batch['id'])
@@ -257,7 +297,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
         if digest((self.root / 'project.json').read_bytes()) != self._committed:
             raise ProjectError('專案已由另一個視窗變更。請保留目前編輯內容，再重新開啟專案。')
 
-    def _commit(self, manifest: dict, files: list[tuple[str, bytes]]):
+    def _commit(self, manifest: dict, files: list[tuple[str, bytes | PdfPreview]]):
         """Single-writer commit. Content paths are unique to this attempt."""
         old_ids = {b['id'] for b in self._manifest['batches']}
         for batch in manifest['batches']:
@@ -269,7 +309,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
             self._check_current()
             manifest['updated_at'] = now()
             data = encode(manifest)
-            self._space(self.root, sum(len(b) for _, b in files) + len(data))
+            self._space(self.root, sum(len(b) if isinstance(b, bytes) else b.size for _, b in files) + len(data))
             # Probe write access before touching any content. No manuscript is logged.
             with tempfile.TemporaryFile(dir=self.root):
                 pass
@@ -343,7 +383,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
     @staticmethod
     def preview_pdf_page(preview: PdfPreview, number: int) -> bytes:
         from .pdf import render
-        return render(preview.data, number, preview.page_count)
+        return render(preview, number, preview.page_count)
 
     @staticmethod
     def ocr_models(language: str) -> dict:
@@ -371,7 +411,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
                         region: tuple[float, float, float, float] | None = None,
                         text_range: tuple[int, int] | None = None) -> PdfExtraction:
         """Retry selected physical pages into a candidate; never mutate the source batch."""
-        from .pdf import PdfExtraction, PdfPreview
+        from .pdf import PdfExtraction
         if self._pdf_job is not None:
             raise ProjectError('已有 PDF 擷取待完成或保存，請先完成或取消。')
         self._check_current()
@@ -382,9 +422,8 @@ class ProjectWorkflow(ManuscriptWorkflow):
         numbers = ([p['number'] for p in original if p['status'] == 'failed'] if failed_only else pages)
         if numbers is None:
             raise ProjectError('請指定要強制 OCR 的頁次，或選擇只重試失敗頁。')
-        data = self._read(batch['source'])
-        self._space(self.root, len(data) + 8192)
-        preview = PdfPreview(Path(batch['source']['original_name']), data, batch['pdf']['page_count'])
+        preview = self.pdf_source_preview(batch_id)
+        self._space(self.root, preview.size + 8192)
         issues = deepcopy(batch.get('source_issues', []))
         if not batch['pdf']['mapping_valid']:
             # Resolutions may depend on corrections absent from the raw-page new draft.
@@ -411,7 +450,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
             if job.source_fingerprint != self._pdf_source_fingerprint(job.source_batch):
                 raise ProjectError('原 PDF 批次的來源或逐頁原稿已變更；候選仍可檢視，請重新開啟原批次後重辨。')
             # Draft saves and reading snapshots do not change the immutable page baseline.
-            self._read(self._batch(job.source_batch)['source'])
+            self._verify_pdf_source(self._batch(job.source_batch)['source'])
             self.pdf_pages(job.source_batch)
 
     @staticmethod
@@ -458,12 +497,38 @@ class ProjectWorkflow(ManuscriptWorkflow):
         self._pdf_job = job
         return job
 
+    def _verify_pdf_source(self, ref):
+        try:
+            identity = file_digest(self._path(ref['path']))
+        except OSError:
+            raise ProjectError('無法讀取 PDF 來源，請還原檔案。') from None
+        if identity != (ref['sha256'], ref['size']):
+            raise ProjectError('PDF 來源已變更，請還原原始檔案。')
+
+    def release_pdf_preview(self):
+        # In-flight renders and pending extraction jobs own their snapshot separately.
+        self._pdf_preview_cache = None
+
     def pdf_source_preview(self, batch_id: str) -> PdfPreview:
         """Verified project source, usable even after the external PDF has moved."""
-        from .pdf import PdfPreview
+        from .pdf import PdfPreview, source_stamp
         self.pdf_pages(batch_id)
         batch = self._batch(batch_id)
-        return PdfPreview(Path(batch['source']['original_name']), self._read(batch['source']), batch['pdf']['page_count'])
+        ref = batch['source']
+        path = self._path(ref['path'])
+        try:
+            stamp = source_stamp(path)
+            key = (batch_id, ref['sha256'], ref['size'], path, stamp)
+            if stamp is not None and self._pdf_preview_cache and self._pdf_preview_cache[0] == key:
+                return self._pdf_preview_cache[1]
+            self._pdf_preview_cache = None
+            preview = PdfPreview(path, original_name=ref['original_name'])
+        except OSError:
+            raise ProjectError('無法讀取 PDF 來源或建立暫存，請檢查檔案及可用空間。') from None
+        if (preview.sha256, preview.size, preview.page_count) != (ref['sha256'], ref['size'], batch['pdf']['page_count']):
+            raise ProjectError('PDF 來源已變更，請還原原始檔案。')
+        self._pdf_preview_cache = (key, preview)
+        return preview
 
     def pdf_extraction_pages(self, job: PdfExtraction) -> list[dict]:
         """Completed candidate pages, including explicit placeholders for incomplete pages."""
@@ -506,7 +571,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
         extracted = encode(dict(pages=pages))
         batch = dict(id=batch_id, kind='pdf', name=f'{job.preview.path.stem} · {job.start}–{job.end}',
                      revision=1, source=dict(path=source_path, original_name=job.preview.path.name,
-                     size=job.preview.size, sha256=digest(job.preview.data)),
+                     size=job.preview.size, sha256=job.preview.sha256),
                      draft=dict(path=draft_path, sha256=digest(draft)),
                      pdf=dict(start=job.start, end=job.end, page_count=job.preview.page_count,
                               extraction_status=job.status, mapping_valid=True,
@@ -518,7 +583,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
         index = next((i for i, b in enumerate(manifest['batches'])
                       if b['kind'] == 'pdf' and b['pdf']['start'] > job.start), len(manifest['batches']))
         manifest['batches'].insert(index, batch)
-        self._commit(manifest, [(source_path, job.preview.data), (pages_path, extracted), (draft_path, draft)])
+        self._commit(manifest, [(source_path, job.preview), (pages_path, extracted), (draft_path, draft)])
         self._pdf_job = None
         return batch_id
 
@@ -550,10 +615,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
         return pages
 
     def pdf_page_image(self, batch_id: str, number: int) -> bytes:
-        from .pdf import render
-        batch = self._batch(batch_id)
-        self.pdf_pages(batch_id)
-        return render(self._read(batch['source']), number, batch['pdf']['page_count'])
+        return self.preview_pdf_page(self.pdf_source_preview(batch_id), number)
 
     @staticmethod
     def preview_line_breaks(text: str, mode: str = 'layout') -> str:
@@ -1044,8 +1106,8 @@ class ProjectWorkflow(ManuscriptWorkflow):
         for kind in ('mp3', 'srt'):
             path = job.folder / 'media' / ('narration.' + kind)
             ref = dict(path=path.relative_to(self.root).as_posix(), sha256=report['media_sha256'][kind])
-            self._read(ref)
             snapshot[kind] = ref
+        self._verify_narration_media(snapshot)
         manifest = self.state
         batch = next(b for b in manifest['batches'] if b['id'] == batch_id)
         batch['narration'] = snapshot
@@ -1062,7 +1124,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
         job.release(discard=True)
         self._narration_job = None
 
-    def narration(self, batch_id: str) -> dict | None:
+    def _narration_metadata(self, batch_id: str) -> dict | None:
         product = self._batch(batch_id).get('narration')
         if product is None:
             return None
@@ -1073,12 +1135,15 @@ class ProjectWorkflow(ManuscriptWorkflow):
                                              for c in product['chunks'])
                     or digest(product['text'].encode('utf-8')) != product['text_sha256']):
                 raise ValueError()
-            for kind in ('mp3', 'srt'):
-                if not self._read(product[kind]):
-                    raise ValueError()
             return deepcopy(product)
         except (KeyError, TypeError, ValueError):
             raise ProjectError('批次音訊／字幕記錄損壞，請還原備份或重新合成。') from None
+
+    def narration(self, batch_id: str) -> dict | None:
+        product = self._narration_metadata(batch_id)
+        if product is not None:
+            self._verify_narration_media(product)
+        return product
 
     def narration_path(self, batch_id: str, kind: str = 'mp3') -> Path:
         if kind not in ('mp3', 'srt'):
@@ -1090,7 +1155,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
 
     def export_narration(self, batch_id: str, folder: str | Path):
         """Export a pair into a new folder; never overwrite an existing destination."""
-        product = self.narration(batch_id)
+        product = self._narration_metadata(batch_id)
         if product is None:
             raise ProjectError('尚無成功批次成品。')
         target = Path(folder).resolve()
@@ -1099,8 +1164,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
         temporary = None
         try:
             temporary = Path(tempfile.mkdtemp(prefix='.narration-export-', dir=target.parent))
-            for kind in ('mp3', 'srt'):
-                self._atomic(temporary / ('narration.' + kind), self._read(product[kind]))
+            self._verify_narration_media(product, temporary)
             temporary.rename(target)
             temporary = None
         except OSError:
@@ -1325,6 +1389,16 @@ class ProjectWorkflow(ManuscriptWorkflow):
         save_settings(key, model)
 
     @staticmethod
+    def gemini_prompt_rules() -> str:
+        from .gemini import load_prompt_rules
+        return load_prompt_rules()
+
+    @staticmethod
+    def save_gemini_prompt_rules(rules: str) -> None:
+        from .gemini import save_prompt_rules
+        save_prompt_rules(rules)
+
+    @staticmethod
     def test_gemini_connection():
         from .gemini import load_settings, ReviewJob
         settings = load_settings()
@@ -1437,7 +1511,7 @@ class ProjectWorkflow(ManuscriptWorkflow):
             raise ProjectError('請先等待 Gemini 取消或完成，再捨棄候選。')
         self._gemini_job = None
 
-    def _write_review(self, manifest: dict, batch: dict, review: dict, files: list[tuple[str, bytes]]):
+    def _write_review(self, manifest: dict, batch: dict, review: dict, files: list[tuple[str, bytes | PdfPreview]]):
         path = f'batches/{batch["id"]}/gemini-{uuid.uuid4().hex}.json'
         data = encode(review)
         refs = batch.setdefault('gemini_reviews', [])

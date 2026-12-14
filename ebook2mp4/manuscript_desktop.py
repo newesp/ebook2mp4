@@ -83,7 +83,7 @@ class ManuscriptWorkspace(ttk.Frame):
         source_nav.columnconfigure(0, weight=1)
         self.source_title = ttk.Frame(source_nav)
         self.source_title.grid(row=0, column=0, sticky='w')
-        self.source_reopen = ttk.Button(self.source_title, text='›', width=2, command=self.toggle_focus, style='Workspace.TButton')
+        self.source_reopen = ttk.Button(self.source_title, text='»', width=2, command=self.toggle_focus, style='Workspace.TButton')
         self.source_heading = ttk.Label(self.source_title, text='原稿', style='Heading.TLabel')
         self.source_heading.pack(side='left')
         self.source_return = ttk.Button(self.source_title, text='文稿', command=self.toggle_source, style='Workspace.TButton')
@@ -143,7 +143,7 @@ class ManuscriptWorkspace(ttk.Frame):
         self.editor_nav.columnconfigure(0, weight=1)
         self.editor_title = ttk.Frame(self.editor_nav)
         self.editor_title.grid(row=0, column=0, sticky='w')
-        self.editor_reopen = ttk.Button(self.editor_title, text='›', width=2, command=self.toggle_focus, style='Workspace.TButton')
+        self.editor_reopen = ttk.Button(self.editor_title, text='»', width=2, command=self.toggle_focus, style='Workspace.TButton')
         self.editor_heading = ttk.Label(self.editor_title, text='文稿', style='Heading.TLabel')
         self.editor_heading.pack(side='left')
         self.editor_actions = ttk.Frame(self.editor_nav)
@@ -222,7 +222,7 @@ class ManuscriptWorkspace(ttk.Frame):
         self.tool_panel.rowconfigure(1, weight=1)
         panel_nav = ttk.Frame(self.tool_panel)
         panel_nav.grid(row=0, column=0, sticky='ew', pady=(0, 12))
-        self.tool_reopen = ttk.Button(panel_nav, text='›', width=2, command=self.toggle_focus, style='Workspace.TButton')
+        self.tool_reopen = ttk.Button(panel_nav, text='»', width=2, command=self.toggle_focus, style='Workspace.TButton')
         self.tool_back = ttk.Button(panel_nav, text='← 返回文稿', command=self.close_tools, style='Workspace.TButton')
         self.tool_back.pack(side='left')
         self.tool_title = ttk.Label(panel_nav, style='Heading.TLabel')
@@ -356,7 +356,11 @@ class ManuscriptWorkspace(ttk.Frame):
             self.status.configure(text='輸入書籍名稱，並選擇空白的新專案資料夾。')
             return
         try:
-            self.flow = ProjectWorkflow.create(self.new_folder.get(), self.new_name.get())
+            flow = ProjectWorkflow.create(self.new_folder.get(), self.new_name.get())
+            if self.flow:
+                self.flow.release_pdf_preview()
+            self.import_preview = None
+            self.flow = flow
             self.new_name.set('')
             self.new_folder.set('')
             self.batch_id = None
@@ -375,6 +379,9 @@ class ManuscriptWorkspace(ttk.Frame):
     def show_step(self, n):
         if self.workspace_busy:
             return
+        if n == 4 and self.tools_open and self.active_tool == 1:
+            if not self.ai_settings_page.confirm_discard_prompt():
+                return
         if n == 4 and self.batch_id and not self.reading_ready():
             self.status.configure(text='請先儲存為朗讀稿。')
             return
@@ -423,6 +430,8 @@ class ManuscriptWorkspace(ttk.Frame):
         self._refresh_records(keep_step=True)
         identity = (id(self.flow), self.batch_id)
         if identity != previous:
+            if self.flow:
+                self.flow.release_pdf_preview()
             self.workspace_review = None
             self.allow_partial = False
             self.source_selection = None
@@ -522,6 +531,8 @@ class ManuscriptWorkspace(ttk.Frame):
     def may_leave(self):
         if self.workspace_busy or self.source_pending:
             self.status.configure(text='請先完成或取消目前工作。')
+            return False
+        if self.tools_open and self.active_tool == 1 and not self.ai_settings_page.confirm_discard_prompt():
             return False
         return self.autosave_workspace()
 
@@ -662,6 +673,9 @@ class ManuscriptWorkspace(ttk.Frame):
     def open_tools(self, index=0):
         if self.step == 4:
             self.show_step(1)
+        if self.tools_open and self.active_tool == 1 and index != 1:
+            if not self.ai_settings_page.confirm_discard_prompt():
+                return
         if not self.tools_open:
             self.editor_view = (self.editor.index('insert'), self.editor.yview()[0], self.editor.tag_ranges('sel'))
         self.tools_open = True
@@ -682,6 +696,7 @@ class ManuscriptWorkspace(ttk.Frame):
             self.layout_workspace()
             return
         if index == 1:
+            self.ai_settings_page.reload_saved_prompt()
             self.inner_host.show(self.ai_settings_page.page_id, self.ai_settings_page)
             self.inner_host.show_document_toggle(self.focus_mode)
             self.update_stats()
@@ -708,6 +723,8 @@ class ManuscriptWorkspace(ttk.Frame):
         self.tool_back.focus_set()
 
     def close_tools(self):
+        if self.tools_open and self.active_tool == 1 and not self.ai_settings_page.confirm_discard_prompt():
+            return False
         self.cleanup_preview.clear()
         self.inner_host.hide()
         self.tools_open = False
@@ -724,6 +741,7 @@ class ManuscriptWorkspace(ttk.Frame):
         self.editor.focus_set()
         self.update_stats()
         self.layout_workspace()
+        return True
 
     def fit_tool_panel(self):
         self.tool_fit_token = None
@@ -963,6 +981,9 @@ class ManuscriptWorkspace(ttk.Frame):
         if self.workspace_busy:
             self.cancel_workspace_job()
             return
+        if self.tools_open and self.active_tool == 1 and not self.ai_settings_page.confirm_discard_prompt():
+            self._closing = False
+            return
         if not self.autosave_workspace():
             self._closing = False
             return
@@ -976,16 +997,30 @@ class ManuscriptWorkspace(ttk.Frame):
         if shutdown == 'pending':
             self.close_timer = self.after(100, self.close)
             return
-        if self.workspace_timer:
-            self.after_cancel(self.workspace_timer)
-        if self.autosave_token:
-            self.after_cancel(self.autosave_token)
-        self.executor.shutdown(wait=True, cancel_futures=True)
-        if self.source_image is not None:
-            self.source_image.close()
-        from .kokoro_runtime import shutdown as shutdown_kokoro
-        shutdown_kokoro()
-        self.root.destroy()
+        try:
+            if self.workspace_timer:
+                self.after_cancel(self.workspace_timer)
+                self.workspace_timer = None
+            if self.autosave_token:
+                self.after_cancel(self.autosave_token)
+                self.autosave_token = None
+            if hasattr(self, 'file_drop'):
+                self.file_drop.close()
+            self.executor.shutdown(wait=True, cancel_futures=True)
+            if self.flow:
+                self.flow.release_pdf_preview()
+            self.import_preview = None
+            if self.source_image is not None:
+                image, self.source_image = self.source_image, None
+                image.close()
+            from .kokoro_runtime import shutdown as shutdown_kokoro
+            try:
+                shutdown_kokoro()
+            except ProjectError:
+                pass
+        finally:
+            if self.root.winfo_exists():
+                self.root.destroy()
 
     def show_versions(self):
         self.open_tools(0)
@@ -1096,16 +1131,22 @@ class ManuscriptWorkspace(ttk.Frame):
         if self.workspace_busy:
             return False
         try:
-            from .gemini import validate_model
-            validate_model(self.model.get().strip())
+            from .gemini import validate_model, validate_prompt_rules
+            model = validate_model(self.model.get().strip())
             size = int(self.font_size.get())
             if not 8 <= size <= 32:
                 raise ProjectError('字級必須介於 8 至 32。')
-            ProjectWorkflow.save_gemini_settings(self.api_key.get(), self.model.get().strip())
+            prompt_dirty = self.ai_settings_page.prompt_dirty()
+            prompt_rules = validate_prompt_rules(self.ai_settings_page.prompt_value()) if prompt_dirty else None
+            ProjectWorkflow.save_gemini_settings(self.api_key.get(), model)
+            if prompt_rules is not None:
+                ProjectWorkflow.save_gemini_prompt_rules(prompt_rules)
+                self.ai_settings_page.mark_prompt_saved(prompt_rules)
             if not self.save_manuscript_settings():
                 self.settings_status.configure(text='本機連線已儲存；偏好保存失敗：'+self.settings_status.cget('text'))
                 return False
-            self.settings_status.configure(text='設定已儲存（含本機連線）')
+            self.settings_status.configure(
+                text='設定已儲存（含本機連線與提示詞）' if prompt_rules is not None else '設定已儲存（含本機連線）')
             return True
         except (ProjectError, ValueError) as error:
             self.settings_status.configure(text=str(error))
@@ -1187,8 +1228,12 @@ class ManuscriptWorkspace(ttk.Frame):
             height = max(1, round(image.height*width/image.width))
             resized = image.resize((width, height))
             canvas.page_image = ImageTk.PhotoImage(resized,master=canvas)
-            canvas.delete('all')
-            canvas.create_image(8, 8, image=canvas.page_image, anchor='nw')
+            canvas.delete('page-raster')
+            raster = canvas.create_image(8, 8, image=canvas.page_image, anchor='nw', tags='page-raster')
+            canvas.tag_lower(raster)
+            if self.source_selection and canvas.find_withtag('region'):
+                x0, y0, x1, y1 = self.source_selection
+                canvas.coords('region', 8+x0*width, 8+y0*height, 8+x1*width, 8+y1*height)
             canvas.configure(scrollregion=(0, 0, width+16, height+16))
             if canvas is self.image_canvas:
                 self.display_image = canvas.page_image

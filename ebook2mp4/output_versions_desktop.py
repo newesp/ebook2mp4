@@ -330,10 +330,10 @@ class OutputVersionsPage(ttk.Frame):
         if self.check_job is not None:
             self.check_job.cancel()
             self.schedule()
-            return False
+            return
         if self.movie_player is not None and not self.movie_player.release():
             self.schedule()
-            return False
+            return
         if self.timer is not None:
             self.after_cancel(self.timer)
             self.timer = None

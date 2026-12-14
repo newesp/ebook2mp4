@@ -66,7 +66,10 @@ class DesktopJourney(unittest.TestCase):
         job.wait(5)
         app.batch_id = app.flow.finish_pdf_extraction(job)
         app.refresh()
-        app.toggle_source()
+        root.update()
+        if not app.image_canvas.winfo_viewable():
+            app.toggle_source()
+        app.render_source_page()
         self.spin(root, lambda: app.source_tools.image_future is None)
         self.assertTrue(app.image_canvas.find_all())
         with patch('ebook2mp4.pdf.render', side_effect=ProjectError('無法產生預覽')):

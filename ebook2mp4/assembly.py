@@ -12,7 +12,7 @@ import tempfile
 import uuid
 import wave
 
-from .workflow import ProjectError, ProjectWorkflow, digest, encode, now
+from .workflow import ProjectError, ProjectWorkflow, digest, encode, file_digest, now
 from .voice import VoiceJob
 from .voice_media import ffmpeg, media_command
 from .narration import timestamp
@@ -38,11 +38,8 @@ def settings(flow: ProjectWorkflow) -> dict:
 def checked_file(flow: ProjectWorkflow, ref: dict) -> Path:
     path = flow._path(ref['path'])
     try:
-        hasher = hashlib.sha256()
-        with path.open('rb') as stream:
-            while data := stream.read(1024 * 1024):
-                hasher.update(data)
-        if path.stat().st_size == 0 or hasher.hexdigest() != ref['sha256']:
+        sha256, size = file_digest(path)
+        if not size or sha256 != ref['sha256']:
             raise ProjectError('批次音訊或字幕已損壞，請重新製作該批次。')
         return path
     except OSError:

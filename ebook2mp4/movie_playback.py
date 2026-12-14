@@ -9,6 +9,7 @@ from tkinter import ttk
 from PIL import Image, ImageTk
 from .voice import VoiceJob
 from .voice_media import PreviewPlayer
+from .preview_idle import HiddenPreview, PreviewStill
 from .workflow import ProjectError
 
 
@@ -20,7 +21,8 @@ class MoviePlayback(ttk.Frame):
         self.prepare_job=self.frame_job=self.timer=None
         self.folder=None
         self.frames: queue.Queue=queue.Queue(maxsize=1)
-        self.image=self.photo=None
+        self.still = PreviewStill(self)
+        self.photo = None
         self.allow=False
         self.columnconfigure(0,weight=1);self.rowconfigure(0,weight=1)
         self.canvas=tk.Canvas(self,width=1,height=1,background='black',highlightthickness=0)
@@ -31,6 +33,27 @@ class MoviePlayback(ttk.Frame):
         self.status=ttk.Label(actions,text='準備播放…',width=1);self.status.grid(row=0,column=0,sticky='ew')
         ttk.Button(actions,text='停止並返回',command=self.leave).grid(row=0,column=1)
         self.cues=[]
+        self.idle_preview = HiddenPreview((self.canvas,), self.release_preview, self.restore_preview)
+
+    @property
+    def image(self):
+        return self.still.image
+
+    def release_preview(self):
+        if self.has_work() or self.player.alias:
+            return False
+        self.still.release()
+        self.photo = None
+        try:
+            self.frames.get_nowait()
+        except queue.Empty:
+            pass
+        self.canvas.delete('all')
+        return True
+
+    def restore_preview(self):
+        self.still.restore()
+        self.draw()
 
     def has_work(self):
         return self.prepare_job is not None or self.frame_job is not None or self.folder is not None
@@ -72,7 +95,7 @@ class MoviePlayback(ttk.Frame):
                 task,self.prepare_job=self.prepare_job,None
                 if self.allow:
                     result=task.result
-                    self.image=Image.open(BytesIO(result['frame']));self.draw()
+                    self.still.replace(Image.open(BytesIO(result['frame'])));self.draw()
                     self.player.play(result['audio'])
                     async def frames():
                         from .total_video import stream_frames
@@ -82,7 +105,7 @@ class MoviePlayback(ttk.Frame):
             if self.frame_job is not None:
                 try:
                     data,milliseconds=self.frames.get_nowait()
-                    self.image=Image.frombytes('RGB',(960,540),data);self.draw()
+                    self.still.replace(Image.frombytes('RGB',(960,540),data));self.draw()
                     self.caption.configure(text='\n'.join(t for a,b,t in self.cues if a<=milliseconds<b))
                 except queue.Empty:pass
                 if self.frame_job.wait(0):
@@ -96,6 +119,7 @@ class MoviePlayback(ttk.Frame):
             except ProjectError:pass
             self.status.configure(text=str(error))
         if self.prepare_job is not None or self.frame_job is not None:self.schedule()
+        elif self.idle_preview.expired:self.idle_preview.updated()
 
     def cleanup(self):
         if self.folder is not None:
@@ -104,7 +128,10 @@ class MoviePlayback(ttk.Frame):
 
     def stop(self):
         self.allow=False
-        self.player.stop()
+        try:
+            self.player.stop()
+        except ProjectError:
+            pass
         for task in (self.prepare_job,self.frame_job):
             if task is not None:task.cancel()
         if self.prepare_job is None and self.frame_job is None:self.cleanup()

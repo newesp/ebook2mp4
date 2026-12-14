@@ -23,7 +23,7 @@ def main():
     if not line:return
     command=json.loads(line)
     if command['action']!='load':return
-    base=Path(__file__).resolve().parent
+    base=Path(command.get('package_root', Path(__file__).resolve().parent))
     send('phase',phase='載入本機模型')
     import numpy as np
     import torch
@@ -52,28 +52,29 @@ def main():
         if command['action']=='close':return
         if command['action']!='synthesize':raise ValueError('Unknown action')
         text=converter.convert(command['text'])
-        pending=[text];segments=[]
         pack=pipeline.load_voice(str(base/'model/voices'/f"{command['voice']}.pt"))
-        while pending:
-            part=pending.pop(0)
-            phonemes,_=pipeline.g2p(part)
-            # Misaki preserves intra-paragraph LF/CRLF/tab as token whitespace.
-            # Kokoro accepts ASCII spaces, not those layout characters. Keep
-            # every spoken token and normalize only whitespace in this copy.
-            phonemes=''.join(' ' if p.isspace() else p for p in phonemes)
-            if len(phonemes)>510:
-                if len(part)<2:raise ValueError('Phoneme overflow')
-                at=len(part)//2;pending[:0]=[part[:at],part[at:]];continue
-            if not phonemes:raise ValueError('Empty phonemes')
-            if any(p not in model.vocab for p in phonemes):raise ValueError('Unsupported phonemes')
-            send('phase',phase='本機合成')
-            with torch.inference_mode():
-                result=next(pipeline.generate_from_tokens(phonemes,voice=pack,speed=command['speed']))
-            audio=result.audio.detach().cpu().numpy()
-            if audio.size==0 or not np.isfinite(audio).all():raise ValueError('Invalid audio')
-            segments.append((part,audio))
-        assert ''.join(p for p,_ in segments)==text
-        sf.write(command['output'],np.concatenate([a for _,a in segments]),24000,subtype='PCM_16')
+        with sf.SoundFile(command['output'], mode='w', samplerate=24000, channels=1,
+                          subtype='PCM_16', format='WAV') as output:
+            pending = [text]
+            while pending:
+                part=pending.pop()
+                phonemes,_=pipeline.g2p(part)
+                # Misaki preserves intra-paragraph LF/CRLF/tab as token whitespace.
+                # Kokoro accepts ASCII spaces, not those layout characters. Keep
+                # every spoken token and normalize only whitespace in this copy.
+                phonemes=''.join(' ' if p.isspace() else p for p in phonemes)
+                if len(phonemes)>510:
+                    if len(part)<2:raise ValueError('Phoneme overflow')
+                    at=len(part)//2;pending.extend((part[at:],part[:at]));continue
+                if not phonemes:raise ValueError('Empty phonemes')
+                if any(p not in model.vocab for p in phonemes):raise ValueError('Unsupported phonemes')
+                send('phase',phase='本機合成')
+                with torch.inference_mode():
+                    result=next(pipeline.generate_from_tokens(phonemes,voice=pack,speed=command['speed']))
+                audio=result.audio.detach().cpu().numpy()
+                if audio.size==0 or not np.isfinite(audio).all():raise ValueError('Invalid audio')
+                output.write(audio)
+                del audio, result
         send('completed',synthesis=text)
 
 

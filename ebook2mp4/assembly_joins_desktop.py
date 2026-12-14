@@ -1,5 +1,6 @@
 """Join inspection inside the existing book assembly workspace."""
 from io import BytesIO
+import tempfile
 from PIL import Image, ImageTk
 from pathlib import Path
 from functools import partial
@@ -8,6 +9,7 @@ from tkinter import ttk
 
 from .voice import VoiceJob
 from .voice_media import PreviewPlayer
+from .preview_idle import HiddenPreview
 from .workflow import ProjectError
 
 
@@ -138,6 +140,59 @@ class JoinPage(ttk.Frame):
         self.save_button = actions.button('儲存設定並返回 →',self.save)
         self.save_button.grid(row=0, column=2)
         self.bind('<Configure>', self.resized)
+        self.frame_store = None
+        self.idle_preview = HiddenPreview((pair,), self.release_frames, self.draw_frames)
+        self.bind('<Destroy>', lambda e: self.close_frame_store() if e.widget is self else None, add='+')
+
+    def close_frame_store(self):
+        if self.frame_store is not None:
+            self.frame_store.close()
+            self.frame_store = None
+
+    def release_frames(self):
+        if self.has_work():
+            return False
+        # The inspection result may hold frames for many joins. Park them in
+        # one file and read just the selected pair when the pane is visible.
+        if self.frame_store is None:
+            frames = [join[side] for join in self.joins for side in ('left', 'right')
+                      if join[side].get('frame')]
+            if frames:
+                stream = tempfile.TemporaryFile()
+                offsets = []
+                try:
+                    for item in frames:
+                        offsets.append((stream.tell(), stream.write(item['frame'])))
+                    stream.flush()
+                except BaseException:
+                    stream.close()
+                    raise
+                self.frame_store = stream
+                for item, span in zip(frames, offsets):
+                    item['frame_span'] = span
+                    del item['frame']
+        for label in self.frame_labels:
+            label.configure(image='')
+        self.frame_photos.clear()
+        return True
+
+    def draw_frames(self):
+        self.frame_photos.clear()
+        for side, label in zip(('left', 'right'), self.frame_labels):
+            item = self.joins[self.index][side] if self.joins else {}
+            data = item.get('frame')
+            if self.frame_store is not None and 'frame_span' in item:
+                offset, size = item['frame_span']
+                self.frame_store.seek(offset)
+                data = self.frame_store.read(size)
+            if data:
+                with Image.open(BytesIO(data)) as image:
+                    image.thumbnail((240, 100))
+                    photo = ImageTk.PhotoImage(image, master=label)
+                self.frame_photos.append(photo)
+                label.configure(image=photo)
+            else:
+                label.configure(image='')
 
     def resized(self, event):
         if event.widget is self:
@@ -191,6 +246,8 @@ class JoinPage(ttk.Frame):
         if not self.movie:
             return self.render_audio()
         self.index = max(0, min(self.index, len(self.joins)-1))
+        self.draw_frames()
+        self.idle_preview.updated()
         self.pair_control.configure(values=[f'{i+1}／{len(self.joins)}　{j["left"]["name"]} → {j["right"]["name"]}'
                                             for i, j in enumerate(self.joins)])
         if not self.joins:
@@ -198,7 +255,6 @@ class JoinPage(ttk.Frame):
             return
         self.pair_control.current(self.index)
         join = self.joins[self.index]
-        self.frame_photos=[]
         for index, side in enumerate(('left', 'right')):
             item = join[side]
             pages = item['pages']
@@ -206,12 +262,6 @@ class JoinPage(ttk.Frame):
             if item['kind'] == 'pdf':
                 title += f'（物理頁 {pages["start"]}～{pages["end"]}）'
             self.headings[index].configure(text=title)
-            if self.movie:
-                if item.get('frame'):
-                    image=Image.open(BytesIO(item['frame']));image.thumbnail((240,100))
-                    photo=ImageTk.PhotoImage(image,master=self.frame_labels[index]);self.frame_photos.append(photo)
-                    self.frame_labels[index].configure(image=photo)
-                else:self.frame_labels[index].configure(image='')
             self.fill(getattr(self, side+'_text'), item['text'] if item['valid'] else item['error'])
         warning = join['warning']
         if warning:
@@ -431,6 +481,8 @@ class JoinPage(ttk.Frame):
             if self.info_job is not None and self.info_job.wait(0):
                 job, self.info_job = self.info_job, None
                 if job.state['status'] == 'completed':
+                    if self.movie:
+                        self.close_frame_store()
                     self.joins = job.result
                     self.render()
                     self.status.configure(text='確認稿節錄。播放後顯示本次片段對應字幕文字。' if self.movie else self.workspace.NORMAL_HINT)

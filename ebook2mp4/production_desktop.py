@@ -81,7 +81,7 @@ class ProductionWorkspace(ttk.Frame):
         self.method_control.bind('<<ComboboxSelected>>', self.change_method)
         self.video_toolbar = app.shell.create_header(self,1)
         self.video_toolbar.columnconfigure(5, weight=1)
-        self.files_button = ttk.Button(self.video_toolbar, text='>', width=2, style='Workspace.TButton', command=self.toggle_files)
+        self.files_button = ttk.Button(self.video_toolbar, text='»', width=2, style='Workspace.TButton', command=self.toggle_files)
         self.files_button.grid(row=0, column=0, padx=(0, 8))
         from .ui_controls import CellTooltip
         self.files_hint = CellTooltip(self.files_button, lambda x, y: (self.files_button.help_text, self.files_button.help_text))

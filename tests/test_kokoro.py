@@ -131,11 +131,13 @@ class LocalPackageJourney(unittest.TestCase):
         self.flow.save_voice_settings('zf_001',batch_id=batch,settings_override=value)
         self.assertEqual(ProjectWorkflow.open(self.flow.root).voice_settings(batch),value)
         self.addCleanup(self.flow.unload_local_voice)
-        preview=self.flow.start_voice_preview(batch,text=source.read_text(encoding='utf-8'),start=0,end=len(source.read_text(encoding='utf-8')))
+        # Preview exactly the imported manuscript, including its Windows line endings.
+        manuscript = self.flow.texts(batch)[1]
+        preview=self.flow.start_voice_preview(batch,text=manuscript,start=0,end=len(manuscript))
         self.wait_for(preview,900)
         self.assertEqual(preview.state['status'],'completed',preview.state)
         result=self.flow.finish_voice_preview(preview)
-        self.assertEqual(result['text'],source.read_text(encoding='utf-8'))
+        self.assertEqual(result['text'],manuscript)
         loads=self.flow.local_voice_status()['loads']
         self.flow.confirm_reading(batch)
         narration=self.flow.start_narration(batch,allow_network=False)

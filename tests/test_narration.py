@@ -57,12 +57,28 @@ class NarrationJourney(unittest.TestCase):
         self.assertEqual(product['text'], text)
         self.assertEqual([c['duration_ms'] for c in product['chunks']], [200, 200])
         destination = self.path / '另存'
-        reopened.export_narration(self.batch, destination)
+        source_paths = [mp3, reopened.narration_path(self.batch, 'srt')]
+        source_reads = []
+        open_file = Path.open
+
+        def track_open(path, *args, **kwargs):
+            if path in source_paths:
+                source_reads.append(path)
+            return open_file(path, *args, **kwargs)
+
+        with patch.object(Path, 'open', track_open):
+            reopened.export_narration(self.batch, destination)
+        self.assertEqual(source_reads, source_paths)
         self.assertEqual((destination / 'narration.mp3').read_bytes(), mp3.read_bytes())
         self.assertEqual((destination / 'narration.srt').read_text(encoding='utf-8'), srt)
         with self.assertRaises(ProjectError):
             reopened.export_narration(self.batch, destination)
-
+        source_paths[1].write_bytes(b'corrupt subtitles')
+        failed_destination = self.path / '另存失敗'
+        with self.assertRaisesRegex(ProjectError, '變更'):
+            reopened.export_narration(self.batch, failed_destination)
+        self.assertFalse(failed_destination.exists())
+        self.assertEqual(list(self.path.glob('.narration-export-*')), [])
 
     def prepare(self, text='第一段。\n\n第二段。'):
         self.refresh_voices()

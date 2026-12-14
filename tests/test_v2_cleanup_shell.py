@@ -115,6 +115,12 @@ class CleanupShellTests(unittest.TestCase):
         selection = app.batch_list.selection()
         list_view = app.batch_list.yview()
         width = app.inner_host.winfo_width()
+        self.assertEqual(app.focus_button.cget('text'), '«')
+        self.assertEqual(app.pdf_previous.cget('text'), '‹')
+        self.assertEqual(app.pdf_next.cget('text'), '›')
+        for reopen_btn in (app.inner_host.reopen, app.source_reopen, app.editor_reopen, app.tool_reopen):
+            self.assertEqual(reopen_btn.cget('text'), '»')
+        self.assertLessEqual(abs(app.focus_button.winfo_height() - app.import_control.winfo_height()), 2)
         app.focus_button.invoke()
         self.settle(root, app)
         self.assertFalse(app.left_panel.winfo_ismapped())

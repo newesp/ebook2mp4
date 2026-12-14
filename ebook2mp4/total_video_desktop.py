@@ -15,6 +15,7 @@ from PIL import Image, ImageTk
 
 from .voice import VoiceJob
 from .voice_media import PreviewPlayer
+from .preview_idle import HiddenPreview, PreviewStill
 from .workflow import ProjectError
 from .ui_controls import AutoHideScrollbar
 
@@ -32,7 +33,8 @@ class TotalVideoPage(ttk.Frame):
         self.return_page = app.narration if batch_id else app.total_audio
         self.job = self.check_job = self.timer = None
         self.production_busy = self.closing = self.loaded = self.dirty = False
-        self.product = self.audio = self.pending_image = self.preview_image = self.photo = None
+        self.still = PreviewStill(self)
+        self.product = self.audio = self.pending_image = self.photo = None
         self.action = ''
         self.last_status = ''
         self.runs = []
@@ -155,7 +157,33 @@ class TotalVideoPage(ttk.Frame):
         self.mode.trace_add('write', lambda *_: self.changed())
         self.bind('<Configure>', self.resized)
         self.build_workspace(steps, source, result)
+        self.idle_preview = HiddenPreview((self.canvas,), self.release_preview, self.restore_preview)
         self.update_controls()
+
+    @property
+    def preview_image(self):
+        return self.still.image
+
+    @preview_image.setter
+    def preview_image(self, image):
+        self.still.replace(image)
+        self.idle_preview.updated()
+
+    def release_preview(self):
+        if self.job or self.check_job or self.frame_job or self.player.alias or self.preview_playing:
+            return False
+        self.still.release()
+        self.playback_image = self.photo = None
+        try:
+            self.frames.get_nowait()
+        except queue.Empty:
+            pass
+        self.canvas.delete('all')
+        return True
+
+    def restore_preview(self):
+        self.still.restore()
+        self.draw()
 
     def build_workspace(self, steps, source, result):
         from .video_workspace import VideoTabs, readonly_text, workspace_styles
@@ -285,7 +313,7 @@ class TotalVideoPage(ttk.Frame):
                 return await background_frame(self.background_path()) if self.background_info else None
             if self.pending_image is not None:
                 return thumbnail(self.pending_image.data)
-            return thumbnail(self.video_flow._path(self.saved_image_info['path']).read_bytes()) if self.saved_image_info else None
+            return thumbnail(self.video_flow._path(self.saved_image_info['path'])) if self.saved_image_info else None
         self.action = 'frame'
         self.check_job = VoiceJob(frame, timeout=None)
         self.update_controls()

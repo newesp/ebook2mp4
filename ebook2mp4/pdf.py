@@ -1,19 +1,41 @@
-"""Local PDFium adapter. Native calls are serialized; handles never escape a call."""
+"""Local PDFium adapter. Native calls are serialized; page handles are scoped to one operation."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import shutil
+import tempfile
+import weakref
+import os
 from io import BytesIO
 from pathlib import Path
 import threading
 import unicodedata
 import math
 from copy import deepcopy
-from contextlib import closing
+from contextlib import closing, nullcontext
 
-from .workflow import ProjectError
+from .workflow import ProjectError, file_digest
 
 
-_native_lock = threading.Lock()
+_native_lock = threading.RLock()
+
+
+def source_stamp(path: Path):
+    """Identify replacements and in-place edits, including restored write times."""
+    with path.open('rb') as stream:
+        stat = os.fstat(stream.fileno())
+        changed = stat.st_ctime_ns
+        if os.name == 'nt':
+            import ctypes
+            import msvcrt
+            # FILE_BASIC_INFO has four LARGE_INTEGER times and a padded DWORD.
+            # Windows stat.ctime is creation time. Query the NT change time.
+            info = (ctypes.c_int64 * 5)()
+            handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+            if not ctypes.windll.kernel32.GetFileInformationByHandleEx(
+                    handle, 0, ctypes.byref(info), ctypes.sizeof(info)) or not info[3]:
+                return None
+            changed = info[3]
+        return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, changed
 
 
 def engine():
@@ -24,7 +46,7 @@ def engine():
         raise ProjectError('缺少 PDF 元件，請重新安裝完整程式；仍可使用 TXT。') from None
 
 
-def open_document(data: bytes):
+def open_document(data):
     pdfium = engine()
     try:
         document = pdfium.PdfDocument(data)
@@ -34,15 +56,49 @@ def open_document(data: bytes):
     return document
 
 
-@dataclass(frozen=True)
+def _release_document(doc, stream):
+    with _native_lock:
+        try:
+            doc.close()
+        finally:
+            stream.close()
+
+
 class PdfPreview:
-    path: Path
-    data: bytes
-    page_count: int
+    """A disk-backed snapshot shared by page previews and extraction jobs."""
+
+    def __init__(self, path: Path, *, original_name: str | None = None):
+        self.path = Path(original_name) if original_name else path
+        stream = tempfile.TemporaryFile()
+        try:
+            self.sha256, self.size = file_digest(path, stream)
+            stream.seek(0)
+            with _native_lock:
+                doc = open_document(stream)
+                self._release = weakref.finalize(self, _release_document, doc, stream)
+                self.page_count = len(doc)
+                if not self.page_count:
+                    raise ProjectError('PDF 沒有頁面，請更換來源。')
+            self.document = doc
+            self._stream = stream
+        except BaseException:
+            if hasattr(self, '_release'):
+                self._release()
+            else:
+                stream.close()
+            raise
+
+    def copy_to(self, output):
+        with _native_lock:
+            self._stream.seek(0)
+            shutil.copyfileobj(self._stream, output, length=1024 * 1024)
 
     @property
-    def size(self):
-        return len(self.data)
+    def data(self) -> bytes:
+        """Materialize an explicit bytes request from an external caller."""
+        with _native_lock:
+            self._stream.seek(0)
+            return self._stream.read()
 
 
 def inspect(filename: str | Path) -> PdfPreview:
@@ -50,14 +106,9 @@ def inspect(filename: str | Path) -> PdfPreview:
     if path.suffix.lower() != '.pdf':
         raise ProjectError('請選擇 PDF 來源。')
     try:
-        data = path.read_bytes()
+        return PdfPreview(path)
     except OSError:
-        raise ProjectError('PDF 不可讀，請檢查讀取權限或更換來源。') from None
-    with _native_lock, closing(open_document(data)) as doc:
-        count = len(doc)
-        if count < 1:
-            raise ProjectError('PDF 沒有頁面，請更換來源。')
-    return PdfPreview(path, data, count)
+        raise ProjectError('PDF 不可讀或暫存空間不足，請檢查來源與可用空間。') from None
 
 
 def validate_range(start, end, count):
@@ -65,11 +116,13 @@ def validate_range(start, end, count):
         raise ProjectError(f'頁碼必須為整數，且 1 ≤ 起始頁 ≤ 結束頁 ≤ {count}。')
 
 
-def render(data: bytes, number: int, count: int, *, ocr: bool = False, rotation: int = 0) -> bytes:
+def render(data: bytes | PdfPreview, number: int, count: int, *, ocr: bool = False, rotation: int = 0) -> bytes:
     validate_range(number, number, count)
     if type(rotation) is not int or rotation not in (0, 90, 180, 270):
         raise ProjectError('旋轉角度必須為 0、90、180 或 270 度。')
-    with _native_lock, closing(open_document(data)) as doc, closing(doc[number - 1]) as page:
+    with _native_lock, (
+        nullcontext(data.document) if isinstance(data, PdfPreview) else closing(open_document(data))
+    ) as doc, closing(doc[number - 1]) as page:
         width, height = page.get_size()
         # Bound dimensions and memory even for unusually large page boxes.
         scale = (min(300 / 72, (25_000_000 / max(width * height, 1)) ** .5) if ocr else
@@ -183,7 +236,7 @@ class PdfExtraction:
             try:
                 text = ''
                 if self.mode != 'ocr':
-                    with _native_lock, closing(open_document(self.preview.data)) as doc, closing(doc[number - 1]) as page:
+                    with _native_lock, closing(self.preview.document[number - 1]) as page:
                         with closing(page.get_textpage()) as textpage:
                             text = textpage.get_text_bounded(errors='strict')
                 if self.mode == 'ocr' or (self.mode == 'auto' and not any(c.isalnum() for c in text)):
@@ -191,7 +244,7 @@ class PdfExtraction:
                     result['settings'].update(self.ocr_settings())
                     from .ocr import recognize_page, OcrCancelled, suspicious_lines
                     try:
-                        recognition = recognize_page(render(self.preview.data, number, self.preview.page_count, ocr=True,
+                        recognition = recognize_page(render(self.preview, number, self.preview.page_count, ocr=True,
                                                 rotation=self.rotation),
                                          self.language, self._cancel, layout=self.layout, region=self.region)
                         text = recognition.pop('text')

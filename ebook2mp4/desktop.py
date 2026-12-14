@@ -340,6 +340,9 @@ class Workbench(ManuscriptWorkspace):
             return
         try:
             flow = ProjectWorkflow.open(path)
+            if self.flow:
+                self.flow.release_pdf_preview()
+            self.import_preview = None
             self.flow = flow
             self.batch_id = None
             self.step = 2 if flow.state['batches'] else 1
@@ -520,4 +523,8 @@ def make_app(*, restore_last_project=False):
 
 def main():
     root, _app = make_app(restore_last_project=True)
-    root.mainloop()
+    try:
+        root.mainloop()
+    finally:
+        from .kokoro_runtime import shutdown as shutdown_kokoro
+        shutdown_kokoro(ignore_errors=True)

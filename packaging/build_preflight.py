@@ -57,13 +57,63 @@ def _attributes(path):
     return attributes
 
 
+def _locking_processes(path):
+    try:
+        rstrtmgr = ctypes.WinDLL('rstrtmgr')
+    except OSError:
+        return []
+
+    class RM_UNIQUE_PROCESS(ctypes.Structure):
+        _fields_ = [('dwProcessId', wintypes.DWORD), ('ProcessStartTime', wintypes.FILETIME)]
+
+    class RM_PROCESS_INFO(ctypes.Structure):
+        _fields_ = [
+            ('Process', RM_UNIQUE_PROCESS),
+            ('strAppName', wintypes.WCHAR * 256),
+            ('strServiceShortName', wintypes.WCHAR * 64),
+            ('ApplicationType', wintypes.DWORD),
+            ('AppStatus', wintypes.DWORD),
+            ('TSSessionId', wintypes.DWORD),
+            ('bRestartable', wintypes.BOOL),
+        ]
+
+    session = wintypes.DWORD()
+    key = ctypes.create_unicode_buffer(64)
+    if rstrtmgr.RmStartSession(ctypes.byref(session), 0, key) != 0:
+        return []
+    try:
+        resources = (wintypes.LPCWSTR * 1)(str(path))
+        if rstrtmgr.RmRegisterResources(session, 1, resources, 0, None, 0, None) != 0:
+            return []
+        needed = wintypes.UINT(0)
+        count = wintypes.UINT(0)
+        reasons = wintypes.DWORD(0)
+        res = rstrtmgr.RmGetList(session, ctypes.byref(needed), ctypes.byref(count), None, ctypes.byref(reasons))
+        if res == 234 and needed.value > 0:
+            infos = (RM_PROCESS_INFO * needed.value)()
+            count = wintypes.UINT(needed.value)
+            if rstrtmgr.RmGetList(session, ctypes.byref(needed), ctypes.byref(count), infos, ctypes.byref(reasons)) == 0:
+                return [f'{infos[i].strAppName} (PID {infos[i].Process.dwProcessId})' for i in range(count.value)]
+        return []
+    finally:
+        rstrtmgr.RmEndSession(session)
+
+
 def _check_available(api, path, attributes):
-    # Request read/delete access with no sharing. For directories use backup semantics.
-    flags = 0x02000000 if attributes & stat.FILE_ATTRIBUTE_DIRECTORY else 0
-    handle = api.CreateFileW(str(path), 0x80010000, 0, None, 3, flags, None)
+    # Files require exclusive access (no sharing). Directories allow FILE_SHARE_R|W|D so
+    # passive folder viewers (e.g. File Explorer's ReadDirectoryChangesW) do not false-fail,
+    # while still catching processes whose CWD or non-delete-sharing handle blocks rmtree.
+    is_dir = bool(attributes & stat.FILE_ATTRIBUTE_DIRECTORY)
+    flags = 0x02000000 if is_dir else 0
+    share = 0x07 if is_dir else 0
+    handle = api.CreateFileW(str(path), 0x80010000, share, None, 3, flags, None)
     if handle == wintypes.HANDLE(-1).value:
         error = ctypes.get_last_error()
-        raise RuntimeError(f'成品無法獨占開啟：{path}（Windows 錯誤 {error}）')
+        if is_dir:
+            raise RuntimeError(f'成品目錄正被其他程序作為工作目錄或獨占使用：{path}（Windows 錯誤 {error}）')
+        holders = _locking_processes(path)
+        detail = f'；占用程序：{", ".join(holders)}' if holders else ''
+        raise RuntimeError(f'成品無法獨占開啟：{path}（Windows 錯誤 {error}{detail}）')
     api.CloseHandle(handle)
 
 

@@ -178,7 +178,7 @@ class DocumentList(ttk.Frame):
         self.rowconfigure(1, weight=1)
         self.list_header = ttk.Frame(self)
         self.list_header.grid(row=0, column=0, sticky='ew')
-        self.focus_button = ttk.Button(self.list_header, text='‹', width=2, command=commands['toggle_files'], style='Workspace.TButton')
+        self.focus_button = ttk.Button(self.list_header, text='«', width=2, command=commands['toggle_files'], style='Workspace.TButton')
         self.focus_button.pack(side='left')
         self.import_control, self.import_menu = command_menu(self.list_header, '匯入')
         self.import_control.configure(width=4)
@@ -353,7 +353,7 @@ class InnerPageHost(ttk.Frame):
         self.header = ttk.Frame(self)
         self.header.grid(row=0, column=0, sticky='new')
         self.toggle_documents = toggle_documents
-        self.reopen = ttk.Button(self.header, text='›', width=2, command=self.invoke_reopen,
+        self.reopen = ttk.Button(self.header, text='»', width=2, command=self.invoke_reopen,
                                  style='Workspace.TButton')
         self.reopen_tip = CellTooltip(self.reopen, lambda x, y: ('files', '顯示文件列表'))
         self.reopen.bind('<FocusIn>', lambda e: self.reopen.event_generate('<Motion>', x=0, y=0), add='+')

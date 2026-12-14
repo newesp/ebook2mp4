@@ -30,14 +30,16 @@ for line in sys.stdin:
         (base/'descendant.txt').write_text(str(child.pid))
         send('ready', device='cpu', cuda=None)
     elif value['action'] == 'synthesize':
+        (base/'active-output.txt').write_text(value['output'], encoding='utf-8')
         if 'crash' in value['text']:
+            Path(value['output']).write_bytes(b'partial')
             os._exit(23)
-        if 'slow' in value['text']:
-            send('phase', phase='fixture-slow')
-            time.sleep(2)
         with wave.open(value['output'], 'wb') as audio:
             audio.setparams((1, 2, 24000, 0, 'NONE', ''))
             audio.writeframes(b'\0\0' * 4800)
+            if 'slow' in value['text']:
+                send('phase', phase='fixture-slow')
+                time.sleep(2)
         send('completed')
 '''
 
@@ -71,6 +73,9 @@ class WorkerLifecycle(test_kokoro.LocalPackageJourney):
         self.wait_for(job, 10)
         self.assertEqual(job.state['status'], 'completed', job.state)
         self.folder = Path(self.flow.local_voice_packages()[0]['path'])
+        worker = patch('ebook2mp4.kokoro_runtime.WORKER_SCRIPT', self.folder/'worker.py')
+        worker.start()
+        self.addCleanup(worker.stop)
         source = self.path/'text.txt'
         source.write_text('測試。', encoding='utf-8')
         self.batch = self.flow.import_txt(self.flow.inspect_txt(source))
@@ -125,6 +130,7 @@ class WorkerLifecycle(test_kokoro.LocalPackageJourney):
                 self.flow.remove_voice_package(self.metadata['id'])
             job.cancel()
             self.assertTrue(job.wait(10))
+            self.assertFalse(Path((self.folder/'active-output.txt').read_text(encoding='utf-8')).exists())
             self.flow.discard_voice_preview(job)
             self.assertEqual(self.flow.voice_preview(self.batch)['id'], previous['id'])
             for handle in handles:
@@ -132,6 +138,7 @@ class WorkerLifecycle(test_kokoro.LocalPackageJourney):
             failed = self.preview('crash')
             self.wait_for(failed, 10)
             self.assertEqual(failed.state['status'], 'failed')
+            self.assertFalse(Path((self.folder/'active-output.txt').read_text(encoding='utf-8')).exists())
             self.flow.discard_voice_preview(failed)
             self.assertIsNone(self.flow.local_voice_status()['pid'])
             retry = self.preview('slow retry')

@@ -6,6 +6,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from .ui_controls import AutoHideScrollbar
+from .preview_idle import HiddenPreview
 from .workflow import ProjectError, ProjectWorkflow
 
 
@@ -20,6 +21,7 @@ class SourceTools:
         self.image_future = None
         self.image_identity = None
         self.image_dirty = False
+        self.restore_identity = None
         self.page_cache = None
         self.scope = tk.StringVar(value='指定頁面')
         self.start = tk.StringVar(value='1')
@@ -179,6 +181,8 @@ class SourceTools:
         bind_canvas_wheel(self.page_canvas)
         self.page_canvas.bind('<Configure>', lambda e: app.draw_source_image())
         self.page_canvas.bind('<Map>', lambda e: app.draw_source_image())
+        self.idle_preview = HiddenPreview((app.image_canvas, self.page_canvas),
+                                          self.release_preview, self.restore_preview)
         self.page_canvas.bind('<ButtonPress-1>', app.begin_source_region)
         self.page_canvas.bind('<B1-Motion>', app.drag_source_region)
         self.page_canvas.bind('<ButtonRelease-1>', app.end_source_region)
@@ -267,6 +271,7 @@ class SourceTools:
         self.app.update_stats()
 
     def reset_source(self):
+        self.restore_identity = None
         self.path = None
         self.kind = None
         self.page_cache = None
@@ -390,6 +395,26 @@ class SourceTools:
             self.render_page()
         self.detail.configure(text='框選右側原頁，再反白對應原頁文字。' if region else '')
 
+    def release_preview(self):
+        app = self.app
+        if self.image_future is not None or app.source_job is not None:
+            return False
+        if app.source_image is not None:
+            self.restore_identity = self.image_identity
+            app.source_image.close()
+            app.source_image = None
+        for canvas in (app.image_canvas, self.page_canvas):
+            canvas.delete('page-raster')
+            canvas.page_image = None
+        app.display_image = None
+        if app.flow:
+            app.flow.release_pdf_preview()
+        return True
+
+    def restore_preview(self):
+        if self.restore_identity is not None:
+            self.render_page()
+
     def render_page(self):
         app = self.app
         if not app.flow:
@@ -411,6 +436,8 @@ class SourceTools:
             validate_range(number, number, preview.page_count)
             rotation = int(self.rotation.get())
             identity = (app.flow, app.batch_id, number, preview.path, rotation)
+            restoring = self.restore_identity == identity
+            self.restore_identity = None
             if self.image_future:
                 self.image_dirty = self.image_identity != identity
                 return
@@ -418,13 +445,14 @@ class SourceTools:
             if app.source_image is not None:
                 app.source_image.close()
                 app.source_image = None
-            app.image_canvas.delete('all')
-            self.page_canvas.delete('all')
+            if not restoring:
+                app.image_canvas.delete('all')
+                self.page_canvas.delete('all')
             self.image_identity = identity
-            self.image_future = app.executor.submit(render, preview.data, number, preview.page_count, rotation=rotation)
+            self.image_future = app.executor.submit(render, preview, number, preview.page_count, rotation=rotation)
             app.source_heading.configure(text='PDF 原稿')
             app.page_total.configure(text=f'/{preview.page_count}')
-            if batch and batch['kind'] == 'pdf':
+            if not restoring and batch and batch['kind'] == 'pdf':
                 pages = app.flow.pdf_extraction_pages(app.source_pending) if app.source_pending else app.flow.pdf_pages(app.batch_id)
                 if app.source_pending and app.source_pending.decision_baseline:
                     accepted = {n for n,v in self.page_choice_vars.items() if v.get()}
@@ -486,6 +514,7 @@ class SourceTools:
                     with Image.open(BytesIO(data)) as image:
                         app.source_image = image.copy()
                     app.draw_source_image()
+                    self.idle_preview.updated()
             except (ProjectError, ValueError) as error:
                 self.detail.configure(text=str(error))
             if self.image_dirty:

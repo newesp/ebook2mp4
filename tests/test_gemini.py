@@ -155,3 +155,43 @@ class GeminiJourney(unittest.TestCase):
         self.assertEqual(ProjectWorkflow.open(self.flow.root).texts(self.batch)[1], original)
         self.flow.decide_gemini(self.batch, review_id, None, 'accepted')
         self.assertEqual(self.flow.texts(self.batch)[1], '外面保留。\n\n這是錯宇。\n\n第二段。\n\n結尾保留。')
+
+    def test_local_prompt_rules_persistence_validation_and_request_composition(self):
+        from unittest.mock import MagicMock
+        from ebook2mp4.gemini import (
+            DEFAULT_PROOFREADING_RULES, INSTRUCTION, PROMPT_PREFIX, PROMPT_SUFFIX)
+        connection = MagicMock()
+        response = connection.getresponse.return_value
+        response.status = 200
+        response.read.return_value = json.dumps(dict(candidates=[dict(finishReason='STOP',
+            content=dict(parts=[dict(text=json.dumps(dict(paragraphs=['這是錯字。'], notes=[])))]))])).encode()
+        with patch.dict('os.environ', LOCALAPPDATA=str(self.folder), GEMINI_API_KEY=''):
+            self.assertEqual(self.flow.gemini_prompt_rules(), DEFAULT_PROOFREADING_RULES)
+            with self.assertRaises(ProjectError):
+                self.flow.save_gemini_prompt_rules('   \n  ')
+            custom = '只修明顯錯字，不更動古文與原有標點。'
+            self.flow.save_gemini_settings('local-secret-key', 'gemini-2.5-flash')
+            self.flow.save_gemini_prompt_rules(custom)
+            self.assertEqual(self.flow.gemini_prompt_rules(), custom)
+            # Updating key/model preserves custom prompt rules.
+            self.flow.save_gemini_settings('new-secret-key', 'gemini-2.5-pro')
+            self.assertEqual(self.flow.gemini_prompt_rules(), custom)
+            self.assertEqual(self.flow.gemini_settings(), dict(key='new-secret-key', model='gemini-2.5-pro'))
+            with patch('http.client.HTTPSConnection', return_value=connection):
+                text = self.flow.texts(self.batch)[1]
+                start = text.index('這')
+                job = self.flow.start_gemini_review(self.batch, start=start, end=start+6)
+                self.assertTrue(job.wait(3))
+                self.flow.finish_gemini_review(job)
+                body = json.loads(connection.request.call_args.kwargs['body'])
+                sent = body['systemInstruction']['parts'][0]['text']
+                self.assertEqual(sent, f'{PROMPT_PREFIX}\n{custom}\n{PROMPT_SUFFIX}')
+            self.flow.save_gemini_prompt_rules(DEFAULT_PROOFREADING_RULES)
+            with patch('http.client.HTTPSConnection', return_value=connection):
+                text = self.flow.texts(self.batch)[1]
+                start = text.index('這')
+                job = self.flow.start_gemini_review(self.batch, start=start, end=start+6)
+                self.assertTrue(job.wait(3))
+                self.flow.finish_gemini_review(job)
+                body = json.loads(connection.request.call_args.kwargs['body'])
+                self.assertEqual(body['systemInstruction']['parts'][0]['text'], INSTRUCTION)

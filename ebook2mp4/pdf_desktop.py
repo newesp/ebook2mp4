@@ -549,7 +549,7 @@ class PdfDialog(tk.Toplevel):
                 preview = self.preview
                 if preview is None:
                     return
-                task = lambda: render(preview.data, number, preview.page_count, rotation=rotation)
+                task = lambda: render(preview, number, preview.page_count, rotation=rotation)
             else:
                 if self.preview is None:
                     return

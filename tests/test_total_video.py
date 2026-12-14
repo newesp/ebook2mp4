@@ -1,4 +1,5 @@
 """Total-video journeys through the public project workflow and real media."""
+from io import BytesIO
 from pathlib import Path
 import json
 import os
@@ -7,9 +8,10 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from PIL import Image
+from PIL import ExifTags, Image
 
 import test_total_audio as fixture
+from ebook2mp4.total_video import flattened, thumbnail
 from ebook2mp4.workflow import ProjectError, ProjectWorkflow
 
 
@@ -24,6 +26,38 @@ class TotalVideoJourney(unittest.TestCase):
         path = self.path/name
         Image.new('RGBA', (80, 120), (255, 0, 0, 128)).save(path)
         return path
+
+    def test_rotated_jpeg_preview_keeps_orientation_and_size(self):
+        source = self.path/'rotated.jpg'
+        image = Image.new('RGB', (2400, 1200), 'red')
+        image.paste((0, 0, 255), (1200, 0, 2400, 1200))
+        exif = Image.Exif()
+        exif[ExifTags.Base.Orientation] = 6
+        image.save(source, exif=exif)
+        info = self.flow.inspect_total_video_image(source)
+        self.assertEqual((info.width, info.height), (1200, 2400))
+        with Image.open(BytesIO(thumbnail(source))) as preview:
+            self.assertEqual(preview.size, (270, 540))
+            self.assertGreater(preview.getpixel((135, 100))[0], 245)
+            self.assertGreater(preview.getpixel((135, 440))[2], 245)
+            self.assertNotIn(ExifTags.Base.Orientation, preview.getexif())
+
+    def test_indexed_transparency_resizes_without_hidden_colors(self):
+        image = Image.new('P', (1920, 1080), 0)
+        image.putpalette([255, 0, 255, 0, 255, 0])
+        image.paste(1, (960, 0, 1920, 1080))
+        encoded = BytesIO()
+        image.save(encoded, format='PNG', transparency=bytes((0, 128)))
+        source = encoded.getvalue()
+        expected = flattened(source)
+        expected.thumbnail((960, 540))
+        with Image.open(BytesIO(thumbnail(source))) as preview:
+            self.assertEqual((preview.mode, preview.size), ('RGB', (960, 540)))
+            for x in (100, 478, 479, 480, 481, 800):
+                actual = preview.getpixel((x, 270))
+                reference = expected.getpixel((x, 270))
+                self.assertEqual(actual[0::2], (0, 0))
+                self.assertLessEqual(abs(actual[1] - reference[1]), 2)
 
     def test_picture_is_copied_and_resolution_survives_reopen(self):
         self.assertEqual(self.flow.total_video_settings()['resolution'], '1080p')

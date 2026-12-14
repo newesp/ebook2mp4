@@ -16,6 +16,7 @@ import time
 from .workflow import ProjectError
 from .kokoro_packages import home, package, PackageLease, verify
 
+WORKER_SCRIPT = Path(__file__).with_name('kokoro_worker.py')
 IDLE_SECONDS=120
 LOAD_SECONDS=300  # Fresh Windows install paths exceeded 180 seconds under load.
 SYNTHESIS_SECONDS=180
@@ -96,15 +97,24 @@ class Engine:
             if self.timer:self.timer.cancel();self.timer=None
             if self.tree:self.tree.close();self.tree=None
             if self.process:
-                if self.process.poll() is None:self.process.kill()
-                self.process.wait(timeout=15)
-                if self.process.stdin:self.process.stdin.close()
-                if self.reader:self.reader.join(timeout=2)
-                if self.process.stdout:self.process.stdout.close()
-                handle=getattr(self.process,'_handle',None)
-                if handle:handle.Close()
-                self.process=None
-                self.reader=None
+                process, self.process = self.process, None
+                reader, self.reader = self.reader, None
+                try:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait(timeout=15)
+                finally:
+                    if process.stdin:
+                        try: process.stdin.close()
+                        except OSError: pass
+                    if reader:
+                        reader.join(timeout=2)
+                    if process.stdout:
+                        try: process.stdout.close()
+                        except OSError: pass
+                    handle = getattr(process, '_handle', None)
+                    if handle:
+                        handle.Close()
             try:
                 if self.temp:
                     temporary=self.temp
@@ -181,7 +191,7 @@ class Engine:
                          HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1',HF_HUB_DISABLE_TELEMETRY='1',
                          CUDA_VISIBLE_DEVICES='',PYTHONDONTWRITEBYTECODE='1',PYTHONUTF8='1',
                          PYTHONPATH='',OMP_NUM_THREADS='4',MKL_NUM_THREADS='4',TOKENIZERS_PARALLELISM='false')
-                self.process=subprocess.Popen([str(folder/metadata['python']),'-I','-B',str(folder/'worker.py')],
+                self.process=subprocess.Popen([str(folder/metadata['python']),'-I','-B',str(WORKER_SCRIPT)],
                     stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                     text=True,encoding='utf-8',env=env,creationflags=subprocess.CREATE_NO_WINDOW)
                 self.tree=ProcessTree(self.process.pid)
@@ -195,14 +205,24 @@ class Engine:
                             if isinstance(value,dict) and isinstance(value.get('event'),str):messages.put(value)
                         except ValueError:pass  # Upstream informational stdout is not protocol.
                 self.reader=threading.Thread(target=receive,daemon=True);self.reader.start()
-                self.send(dict(action='load'));ready=await self.wait('ready',LOAD_SECONDS)
+                self.send(dict(action='load', package_root=str(folder.resolve())));ready=await self.wait('ready',LOAD_SECONDS)
                 if ready.get('device')!='cpu' or ready.get('cuda') is not None:
                     raise LocalSpeechError('load','語音包未使用指定的 CPU 引擎，請重新匯入完整語音包。')
                 self.identity=settings['package'];self.loads+=1
             self.phase='本機合成'
-            self.send(dict(action='synthesize',text=text,voice=settings['voice'],
-                           speed=1+int(settings['rate'].strip('%'))/100,output=str(output.resolve())))
-            await self.wait('completed',SYNTHESIS_SECONDS)
+            with tempfile.NamedTemporaryFile(dir=output.parent, suffix='.wav', delete=False) as staged:
+                staged_path = Path(staged.name)
+            try:
+                self.send(dict(action='synthesize', text=text, voice=settings['voice'],
+                               speed=1+int(settings['rate'].strip('%'))/100, output=str(staged_path.resolve())))
+                await self.wait('completed', SYNTHESIS_SECONDS)
+                os.replace(staged_path, output)
+            except BaseException:
+                # A cancelled native writer must exit before Windows can unlink its WAV.
+                self.stop()
+                raise
+            finally:
+                staged_path.unlink(missing_ok=True)
             self.phase='本機合成完成'
         except asyncio.TimeoutError:
             raise LocalSpeechError('load-timeout','本機語音包檢查逾時，請釋放系統資源後重試。') from None
@@ -218,8 +238,16 @@ def engine():
     return _engines[key]
 
 
-def shutdown():
-    for value in list(_engines.values()):value.stop()
+def shutdown(*, ignore_errors=False):
+    first_error = None
+    for value in list(_engines.values()):
+        try:
+            value.stop()
+        except ProjectError as error:
+            if first_error is None:
+                first_error = error
+    if first_error is not None and not ignore_errors:
+        raise first_error
 
 
 @asynccontextmanager
@@ -229,4 +257,4 @@ async def local_session(settings):
     else:yield
 
 
-atexit.register(shutdown)
+atexit.register(shutdown, ignore_errors=True)

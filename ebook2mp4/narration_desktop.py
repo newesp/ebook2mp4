@@ -40,7 +40,7 @@ class NarrationDialog(ttk.Frame):
         self.toolbar=toolbar=ttk.Frame(self)
         toolbar.grid(row=0,column=0,sticky='ew',pady=(0,8))
         toolbar.columnconfigure(2,weight=1)
-        self.files_button=ttk.Button(toolbar,text='>',width=2,style='Workspace.TButton',command=self.toggle_files)
+        self.files_button=ttk.Button(toolbar,text='»',width=2,style='Workspace.TButton',command=self.toggle_files)
         self.files_button.grid(row=0,column=0,padx=(0,8))
         self.files_hint=CellTooltip(self.files_button,lambda x,y: ('files','顯示文件列表（F6）'))
         self.files_button.bind('<FocusIn>',lambda e:self.files_hint.motion(type('Focus',(),{'x':0,'y':0})()),add='+')

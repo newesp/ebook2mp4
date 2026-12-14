@@ -17,7 +17,7 @@ import wave
 import warnings
 import sys
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import ExifTags, Image, ImageOps, UnidentifiedImageError
 
 from .workflow import ProjectError, ProjectWorkflow, digest, encode, now
 from .voice import VoiceJob
@@ -187,6 +187,10 @@ def normalized_visual(value: dict) -> dict:
     return value
 
 
+def image_swaps_axes(image: Image.Image) -> bool:
+    return image.getexif().get(ExifTags.Base.Orientation) in (5, 6, 7, 8)
+
+
 def inspect_image(path: str | Path) -> VideoImage:
     path = Path(path)
     try:
@@ -199,8 +203,10 @@ def inspect_image(path: str | Path) -> VideoImage:
                 if image.format not in ('JPEG', 'PNG') or image.width*image.height > 40_000_000:
                     raise ProjectError('圖片須為 JPEG／PNG，且不超過四千萬像素。')
                 image.load()
-                oriented = ImageOps.exif_transpose(image)
-                return VideoImage(path.name, data, digest(data), oriented.width, oriented.height, image.format)
+                width, height = image.size
+                if image_swaps_axes(image):
+                    width, height = height, width
+                return VideoImage(path.name, data, digest(data), width, height, image.format)
     except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise ProjectError('圖片無法解碼。請另選可讀取的 JPEG 或 PNG；原設定保留。') from None
 
@@ -336,7 +342,7 @@ async def inspect_video(flow: ProjectWorkflow | BatchVideoTarget) -> dict:
     if asset:
         try:
             path = await checked_file_async(flow.project if isinstance(flow, BatchVideoTarget) else flow, asset)
-            preview = await background_frame(path) if visual['source_type'] == 'video' else thumbnail(path.read_bytes())
+            preview = await background_frame(path) if visual['source_type'] == 'video' else thumbnail(path)
         except ProjectError as error:
             warning += f' 素材無法驗證：{error}'
     try:
@@ -355,12 +361,26 @@ def flattened(data: bytes) -> Image.Image:
         return black.convert('RGB')
 
 
-def thumbnail(data: bytes) -> bytes:
+def thumbnail(data: bytes | Path) -> bytes:
     try:
-        image = flattened(data)
-        image.thumbnail((960, 540))
+        with Image.open(BytesIO(data) if isinstance(data, bytes) else data) as source:
+            bounds = (540, 960) if image_swaps_axes(source) else (960, 540)
+            image = source
+            # Expand indexed color and transparency before resampling. Keep JPEG
+            # lazy so thumbnail() can ask the decoder for a smaller image.
+            if source.format != 'JPEG' and (source.mode not in ('RGB', 'RGBA', 'L')
+                                             or 'transparency' in source.info):
+                image = source.convert('RGBA')
+                source.close()
+            image.thumbnail(bounds)
+            ImageOps.exif_transpose(image, in_place=True)
+            preview = Image.new('RGB', image.size, 'black')
+            if image.mode == 'RGBA':
+                preview.paste(image, mask=image.getchannel('A'))
+            else:
+                preview.paste(image)
         output = BytesIO()
-        image.save(output, format='PNG')
+        preview.save(output, format='PNG')
         return output.getvalue()
     except (OSError, ValueError, Image.DecompressionBombError):
         raise ProjectError('圖片無法解碼，請重新選圖。') from None

@@ -15,7 +15,7 @@ import time
 import uuid
 import wave
 
-from .workflow import ProjectError, ProjectWorkflow, digest, encode, now
+from .workflow import ProjectError, ProjectWorkflow, digest, encode, file_digest, now
 from .voice import VoiceJob
 from .voice_media import media_command, speech_block
 
@@ -305,7 +305,7 @@ class NarrationJob(VoiceJob):
                 raise ProjectError('MP3 成品為空，請重試。')
             ProjectWorkflow._atomic(media / 'narration.srt', ''.join(cues).encode('utf-8'))
             assembled_path.unlink()
-            media_sha256 = {kind: digest((media/('narration.'+kind)).read_bytes())
+            media_sha256 = {kind: file_digest(media/('narration.'+kind))[0]
                             for kind in ('mp3', 'srt')}
             self.save_progress(status='completed', phase='等待保存', duration_ms=round(frames / 24),
                                media_sha256=media_sha256)
