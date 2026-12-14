@@ -21,6 +21,12 @@ jobs:
           cache: pip
           cache-dependency-path: packaging/requirements-*.txt
 
+      - name: Install FFmpeg
+        run: |
+          choco install ffmpeg -y --no-progress
+          $ffmpegDir = (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source | Split-Path -Parent)
+          if ($ffmpegDir) { Add-Content -Path $env:GITHUB_PATH -Value $ffmpegDir }
+
       - name: Install runtime and test dependencies
         run: |
           python -m pip install --upgrade pip
