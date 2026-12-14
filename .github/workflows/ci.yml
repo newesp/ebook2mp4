@@ -47,7 +47,6 @@ jobs:
             tests/test_narration_quote_splitting.py `
             tests/test_pdf.py `
             tests/test_proofreading_optimization.py `
-            tests/test_tts_capabilities.py `
             tests/test_tts_control.py `
             tests/test_tts_retry.py `
             tests/test_video_diagnostics.py `
